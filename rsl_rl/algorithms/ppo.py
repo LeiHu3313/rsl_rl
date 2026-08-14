@@ -34,6 +34,8 @@ class PPO:
         value_loss_coef: float = 1.0,
         entropy_coef: float = 0.01,
         learning_rate: float = 0.001,
+        optimizer: str = "adam",
+        weight_decay: float = 0.0,
         max_grad_norm: float = 1.0,
         use_clipped_value_loss: bool = True,
         schedule: str = "adaptive",
@@ -101,7 +103,13 @@ class PPO:
         self.policy.to(self.device)
 
         # Create optimizer
-        self.optimizer = optim.Adam(self.policy.parameters(), lr=learning_rate)
+        optimizer_name = optimizer.lower()
+        if optimizer_name == "adam":
+            self.optimizer = optim.Adam(self.policy.parameters(), lr=learning_rate, weight_decay=weight_decay)
+        elif optimizer_name == "adamw":
+            self.optimizer = optim.AdamW(self.policy.parameters(), lr=learning_rate, weight_decay=weight_decay)
+        else:
+            raise ValueError(f"Unsupported PPO optimizer: {optimizer}")
 
         # Create rollout storage
         self.storage: RolloutStorage | None = None
@@ -264,7 +272,7 @@ class PPO:
                         / (2.0 * torch.square(sigma_batch))
                         - 0.5,
                         axis=-1,
-                    )
+                    ) # type: ignore
                     kl_mean = torch.mean(kl)
 
                     # Reduce the KL divergence across all GPUs
