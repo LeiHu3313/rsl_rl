@@ -20,6 +20,25 @@ from rsl_rl.modules import ActorCritic, ActorCriticRecurrent, ActorNormCritic, r
 from rsl_rl.utils import resolve_obs_groups, store_code_state
 
 
+def _call_env_motion_cache_barrier(env) -> bool:
+    """Run an optional synchronized motion-data hook between PPO rollouts."""
+
+    raw_env = getattr(env, "unwrapped", env)
+    command_manager = getattr(raw_env, "command_manager", None)
+    if command_manager is None:
+        return False
+    synchronized = False
+    for term_name in ("motion", "ref_motion"):
+        try:
+            term = command_manager.get_term(term_name)
+        except Exception:
+            continue
+        hook = getattr(term, "apply_motion_cache_swap_if_pending_barrier", None)
+        if hook is not None:
+            synchronized = bool(hook()) or synchronized
+    return synchronized
+
+
 class OnPolicyRunner:
     """On-policy runner for training and evaluation of actor-critic methods."""
 
@@ -143,6 +162,8 @@ class OnPolicyRunner:
 
                 # Compute returns
                 self.alg.compute_returns(obs)
+
+            _call_env_motion_cache_barrier(self.env)
 
             # Update policy
             loss_dict = self.alg.update()
