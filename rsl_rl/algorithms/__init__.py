@@ -6,6 +6,7 @@
 """Implementation of different learning algorithms."""
 
 from .distillation import Distillation
+from .pace_ppo import PACEPPO
 from .ppo import PPO
 
-__all__ = ["PPO", "Distillation"]
+__all__ = ["Distillation", "PACEPPO", "PPO"]

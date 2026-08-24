@@ -14,15 +14,20 @@ from collections import deque
 from tensordict import TensorDict
 
 import rsl_rl
-from rsl_rl.algorithms import PPO
+from rsl_rl.algorithms import PACEPPO, PPO
 from rsl_rl.env import VecEnv
-from rsl_rl.modules import ActorCritic, ActorCriticRecurrent, ActorNormCritic, resolve_rnd_config, resolve_symmetry_config
+from rsl_rl.modules import (
+    ActorCritic,
+    ActorCriticRecurrent,
+    ActorNormCritic,
+    resolve_rnd_config,
+    resolve_symmetry_config,
+)
 from rsl_rl.utils import resolve_obs_groups, store_code_state
 
 
-def _call_env_motion_cache_barrier(env) -> bool:
+def _call_env_motion_cache_barrier(env: VecEnv) -> bool:
     """Run an optional synchronized motion-data hook between PPO rollouts."""
-
     raw_env = getattr(env, "unwrapped", env)
     command_manager = getattr(raw_env, "command_manager", None)
     if command_manager is None:
@@ -37,6 +42,23 @@ def _call_env_motion_cache_barrier(env) -> bool:
         if hook is not None:
             synchronized = bool(hook()) or synchronized
     return synchronized
+
+
+def _get_env_training_transition_metadata(env: VecEnv) -> dict[str, torch.Tensor] | None:
+    """Read optional command metadata before sampling the corresponding action."""
+    raw_env = getattr(env, "unwrapped", env)
+    command_manager = getattr(raw_env, "command_manager", None)
+    if command_manager is None:
+        return None
+    for term_name in ("motion", "ref_motion"):
+        try:
+            term = command_manager.get_term(term_name)
+        except Exception:
+            continue
+        hook = getattr(term, "get_training_transition_metadata", None)
+        if hook is not None:
+            return hook()
+    return None
 
 
 class OnPolicyRunner:
@@ -119,6 +141,10 @@ class OnPolicyRunner:
             # Rollout
             with torch.inference_mode():
                 for _ in range(self.num_steps_per_env):
+                    metadata = _get_env_training_transition_metadata(self.env)
+                    metadata_hook = getattr(self.alg, "set_transition_metadata", None)
+                    if metadata is not None and metadata_hook is not None:
+                        metadata_hook(**metadata)
                     # Sample actions
                     actions = self.alg.act(obs)
                     # Step the environment
@@ -317,6 +343,8 @@ class OnPolicyRunner:
             "iter": self.current_learning_iteration,
             "infos": infos,
         }
+        if hasattr(self.alg, "reference_policy"):
+            saved_dict["reference_policy_state_dict"] = self.alg.reference_policy.state_dict()
         # Save RND model if used
         if hasattr(self.alg, "rnd") and self.alg.rnd:
             saved_dict["rnd_state_dict"] = self.alg.rnd.state_dict()
@@ -327,10 +355,19 @@ class OnPolicyRunner:
         if self.logger_type in ["neptune", "wandb"] and not self.disable_logs:
             self.writer.save_model(path, self.current_learning_iteration)
 
-    def load(self, path: str, load_optimizer: bool = True, map_location: str | None = None) -> dict:
+    def load(
+        self,
+        path: str,
+        load_optimizer: bool = True,
+        map_location: str | None = None,
+        restore_iteration: bool = True,
+    ) -> dict:
         loaded_dict = torch.load(path, weights_only=False, map_location=map_location)
         # Load model
         resumed_training = self.alg.policy.load_state_dict(loaded_dict["model_state_dict"])
+        reference_hook = getattr(self.alg, "sync_reference_policy", None)
+        if reference_hook is not None:
+            reference_hook(loaded_dict.get("reference_policy_state_dict"))
         # Load RND model if used
         if hasattr(self.alg, "rnd") and self.alg.rnd:
             self.alg.rnd.load_state_dict(loaded_dict["rnd_state_dict"])
@@ -342,7 +379,7 @@ class OnPolicyRunner:
             if hasattr(self.alg, "rnd") and self.alg.rnd:
                 self.alg.rnd_optimizer.load_state_dict(loaded_dict["rnd_optimizer_state_dict"])
         # Load current learning iteration
-        if resumed_training:
+        if resumed_training and restore_iteration:
             self.current_learning_iteration = loaded_dict["iter"]
         return loaded_dict["infos"]
 
@@ -434,13 +471,25 @@ class OnPolicyRunner:
                 self.policy_cfg["critic_obs_normalization"] = self.cfg["empirical_normalization"]
 
         # Initialize the policy
-        actor_critic_class = eval(self.policy_cfg.pop("class_name"))
+        actor_critic_name = self.policy_cfg.pop("class_name")
+        actor_critic_classes = {
+            "ActorCritic": ActorCritic,
+            "ActorCriticRecurrent": ActorCriticRecurrent,
+            "ActorNormCritic": ActorNormCritic,
+        }
+        if actor_critic_name not in actor_critic_classes:
+            raise ValueError(f"Unsupported actor-critic class: {actor_critic_name}")
+        actor_critic_class = actor_critic_classes[actor_critic_name]
         actor_critic: ActorCritic | ActorCriticRecurrent = actor_critic_class(
             obs, self.cfg["obs_groups"], self.env.num_actions, **self.policy_cfg
         ).to(self.device)
 
         # Initialize the algorithm
-        alg_class = eval(self.alg_cfg.pop("class_name"))
+        algorithm_name = self.alg_cfg.pop("class_name")
+        algorithm_classes = {"PPO": PPO, "PACEPPO": PACEPPO}
+        if algorithm_name not in algorithm_classes:
+            raise ValueError(f"Unsupported on-policy algorithm class: {algorithm_name}")
+        alg_class = algorithm_classes[algorithm_name]
         alg: PPO = alg_class(actor_critic, device=self.device, **self.alg_cfg, multi_gpu_cfg=self.multi_gpu_cfg)
 
         # Initialize the storage

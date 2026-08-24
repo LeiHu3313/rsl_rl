@@ -25,6 +25,11 @@ class RolloutStorage:
             self.actions_log_prob: torch.Tensor
             self.action_mean: torch.Tensor | None = None
             self.action_sigma: torch.Tensor | None = None
+            # Optional Extreme-RGMT transition annotations. Standard PPO leaves
+            # them unset and retains its original behavior.
+            self.acquisition_mask: torch.Tensor | None = None
+            self.reference_bin_id: torch.Tensor | None = None
+            self.difficulty_weight: torch.Tensor | None = None
             self.hidden_states: tuple[HiddenState, HiddenState] = (None, None)
 
         def clear(self) -> None:
@@ -67,6 +72,13 @@ class RolloutStorage:
             self.sigma = torch.zeros(num_transitions_per_env, num_envs, *actions_shape, device=self.device)
             self.returns = torch.zeros(num_transitions_per_env, num_envs, 1, device=self.device)
             self.advantages = torch.zeros(num_transitions_per_env, num_envs, 1, device=self.device)
+            self.acquisition_mask = torch.zeros(
+                num_transitions_per_env, num_envs, 1, dtype=torch.bool, device=self.device
+            )
+            self.reference_bin_id = torch.full(
+                (num_transitions_per_env, num_envs, 1), -1, dtype=torch.long, device=self.device
+            )
+            self.difficulty_weight = torch.ones(num_transitions_per_env, num_envs, 1, device=self.device)
 
         # For RNN networks
         self.saved_hidden_state_a = None
@@ -96,6 +108,12 @@ class RolloutStorage:
             self.actions_log_prob[self.step].copy_(transition.actions_log_prob.view(-1, 1))
             self.mu[self.step].copy_(transition.action_mean)
             self.sigma[self.step].copy_(transition.action_sigma)
+            if transition.acquisition_mask is not None:
+                self.acquisition_mask[self.step].copy_(transition.acquisition_mask.view(-1, 1))
+            if transition.reference_bin_id is not None:
+                self.reference_bin_id[self.step].copy_(transition.reference_bin_id.view(-1, 1))
+            if transition.difficulty_weight is not None:
+                self.difficulty_weight[self.step].copy_(transition.difficulty_weight.view(-1, 1))
 
         # For RNN networks
         self._save_hidden_states(transition.hidden_states)
