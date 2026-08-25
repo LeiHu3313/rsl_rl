@@ -7,7 +7,7 @@
 
 from .actor_critic import ActorCritic
 from .actor_critic_recurrent import ActorCriticRecurrent
-from .actor_norm_critic import ActorNormCritic
+from .extreme_rgmt_actor_critic import ExtremeRGMTActor, ExtremeRGMTActorCritic, FiniteScalarQuantizer
 from .rnd import RandomNetworkDistillation, resolve_rnd_config
 from .student_teacher import StudentTeacher
 from .student_teacher_recurrent import StudentTeacherRecurrent
@@ -16,7 +16,9 @@ from .symmetry import resolve_symmetry_config
 __all__ = [
     "ActorCritic",
     "ActorCriticRecurrent",
-    "ActorNormCritic",
+    "ExtremeRGMTActor",
+    "ExtremeRGMTActorCritic",
+    "FiniteScalarQuantizer",
     "RandomNetworkDistillation",
     "StudentTeacher",
     "StudentTeacherRecurrent",

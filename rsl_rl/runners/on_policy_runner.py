@@ -19,7 +19,7 @@ from rsl_rl.env import VecEnv
 from rsl_rl.modules import (
     ActorCritic,
     ActorCriticRecurrent,
-    ActorNormCritic,
+    ExtremeRGMTActorCritic,
     resolve_rnd_config,
     resolve_symmetry_config,
 )
@@ -475,7 +475,7 @@ class OnPolicyRunner:
         actor_critic_classes = {
             "ActorCritic": ActorCritic,
             "ActorCriticRecurrent": ActorCriticRecurrent,
-            "ActorNormCritic": ActorNormCritic,
+            "ExtremeRGMTActorCritic": ExtremeRGMTActorCritic,
         }
         if actor_critic_name not in actor_critic_classes:
             raise ValueError(f"Unsupported actor-critic class: {actor_critic_name}")
