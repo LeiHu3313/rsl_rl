@@ -425,17 +425,19 @@ class PPO:
         return loss_dict
 
     def broadcast_parameters(self) -> None:
-        """Broadcast model parameters to all GPUs."""
-        # Obtain the model parameters on current GPU
-        model_params = [self.policy.state_dict()]
+        """Synchronize model state from rank zero with CUDA tensor collectives."""
+        # ``broadcast_object_list`` serializes GPU state dictionaries through an
+        # object-size collective.  Besides being unnecessarily expensive, that
+        # path can fail on NCCL before any model tensor is exchanged.  State-dict
+        # tensors share storage with their owning modules, so broadcasting them
+        # in place synchronizes both parameters and persistent buffers.
+        for state in self.policy.state_dict().values():
+            if torch.is_tensor(state):
+                torch.distributed.broadcast(state, src=0)
         if self.rnd:
-            model_params.append(self.rnd.predictor.state_dict())
-        # Broadcast the model parameters
-        torch.distributed.broadcast_object_list(model_params, src=0)
-        # Load the model parameters on all GPUs from source GPU
-        self.policy.load_state_dict(model_params[0])
-        if self.rnd:
-            self.rnd.predictor.load_state_dict(model_params[1])
+            for state in self.rnd.predictor.state_dict().values():
+                if torch.is_tensor(state):
+                    torch.distributed.broadcast(state, src=0)
 
     def reduce_parameters(self) -> None:
         """Collect gradients from all GPUs and average them.
