@@ -408,10 +408,11 @@ class OnPolicyRunner:
                 f"Global rank '{self.gpu_global_rank}' is greater than or equal to world size '{self.gpu_world_size}'."
             )
 
-        # Initialize torch distributed
-        torch.distributed.init_process_group(backend="nccl", rank=self.gpu_global_rank, world_size=self.gpu_world_size)
-        # Set device to the local rank
+        # Bind this process to its local GPU before NCCL creates a communicator.
+        # Otherwise non-zero local ranks can initialize NCCL on the default
+        # CUDA device and fail at the first collective.
         torch.cuda.set_device(self.gpu_local_rank)
+        torch.distributed.init_process_group(backend="nccl", rank=self.gpu_global_rank, world_size=self.gpu_world_size)
 
     def _construct_algorithm(self, obs: TensorDict) -> PPO:
         """Construct the actor-critic algorithm."""
