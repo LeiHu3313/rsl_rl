@@ -166,6 +166,8 @@ class OnPolicyRunner:
             _call_env_motion_cache_barrier(self.env)
 
             # Update policy
+            if hasattr(self.alg, "set_iteration"):
+                self.alg.set_iteration(it)
             loss_dict = self.alg.update()
 
             stop = time.time()

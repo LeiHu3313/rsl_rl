@@ -48,6 +48,12 @@ class PPO:
         symmetry_cfg: dict | None = None,
         # Distributed training parameters
         multi_gpu_cfg: dict | None = None,
+        # Optional iteration-based entropy schedule.  Defaults preserve the
+        # original constant-coefficient behavior and positional API.
+        entropy_coef_start: float | None = None,
+        entropy_coef_end: float | None = None,
+        entropy_decay_start: int = 0,
+        entropy_decay_end: int = 0,
     ) -> None:
         # Device-related parameters
         self.device = device
@@ -121,6 +127,15 @@ class PPO:
         self.num_mini_batches = num_mini_batches
         self.value_loss_coef = value_loss_coef
         self.entropy_coef = entropy_coef
+        self.entropy_coef_start = entropy_coef if entropy_coef_start is None else entropy_coef_start
+        self.entropy_coef_end = entropy_coef if entropy_coef_end is None else entropy_coef_end
+        self.entropy_decay_start = int(entropy_decay_start)
+        self.entropy_decay_end = int(entropy_decay_end)
+        if self.entropy_decay_end < self.entropy_decay_start:
+            raise ValueError(
+                "entropy_decay_end must be greater than or equal to entropy_decay_start, "
+                f"got {self.entropy_decay_start} and {self.entropy_decay_end}."
+            )
         self.gamma = gamma
         self.lam = lam
         self.max_grad_norm = max_grad_norm
@@ -129,6 +144,22 @@ class PPO:
         self.schedule = schedule
         self.learning_rate = learning_rate
         self.normalize_advantage_per_mini_batch = normalize_advantage_per_mini_batch
+
+    def set_iteration(self, iteration: int) -> None:
+        """Update iteration-dependent coefficients before one PPO update."""
+        if iteration <= self.entropy_decay_start:
+            self.entropy_coef = self.entropy_coef_start
+        elif iteration >= self.entropy_decay_end:
+            self.entropy_coef = self.entropy_coef_end
+        elif self.entropy_decay_end > self.entropy_decay_start:
+            progress = (iteration - self.entropy_decay_start) / (
+                self.entropy_decay_end - self.entropy_decay_start
+            )
+            self.entropy_coef = self.entropy_coef_start + (
+                self.entropy_coef_end - self.entropy_coef_start
+            ) * progress
+        else:
+            self.entropy_coef = self.entropy_coef_end
 
     def init_storage(
         self,
@@ -416,6 +447,7 @@ class PPO:
             "value_function": mean_value_loss,
             "surrogate": mean_surrogate_loss,
             "entropy": mean_entropy,
+            "entropy_coefficient": self.entropy_coef,
         }
         if self.rnd:
             loss_dict["rnd"] = mean_rnd_loss
